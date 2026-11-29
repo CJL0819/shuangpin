@@ -55,6 +55,10 @@ int main(int argc, char **argv) {
         ok = SPWrite(directory, @"icon@2x.png", 58) && ok;
         ok = SPWrite(directory, @"icon@3x.png", 87) && ok;
         ok = SPWrite(directory, @"apelin-icon.png", 1024) && ok;
+        // 仓库根目录再放一张 256px 的，给包管理器当 Icon 用。
+        if ([directory isEqualToString:@"."]) {
+            ok = SPWrite(directory, @"icon-256.png", 256) && ok;
+        }
         return ok ? 0 : 1;
     }
 }
