@@ -237,7 +237,7 @@ static void SPApplyHintText(UILabel *label, NSString *text, CGRect rect) {
         label.font = font;
     }
     // 往上挪一点，别贴着键帽底边。
-    CGFloat bottomInset = MAX(2.0, rect.size.height * 0.06);
+    CGFloat bottomInset = MAX(5.0, rect.size.height * 0.13);
     label.frame = CGRectMake(CGRectGetMinX(rect), CGRectGetMaxY(rect) - lineHeight - bottomInset,
                              rect.size.width, lineHeight);
 }
