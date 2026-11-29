@@ -200,12 +200,12 @@ static UILabel *SPPooledLabel(UIView *overlay, NSMutableArray *pool, NSUInteger 
 // 键太窄时把字号一路缩到 4pt；还放不下就只留主韵母。
 static void SPApplyHintText(UILabel *label, NSString *text, CGRect rect) {
     CGFloat usableWidth = rect.size.width - 2.0;
-    CGFloat fontSize = MIN(7.5, MAX(5.0, rect.size.height * 0.16));
+    CGFloat fontSize = MIN(6.0, MAX(4.0, rect.size.height * 0.12));
     NSString *shown = text;
     UIFont *font = nil;
     for (int attempt = 0; attempt < 2; attempt++) {
         BOOL fits = NO;
-        while (fontSize >= 4.0) {
+        while (fontSize >= 3.5) {
             font = [UIFont systemFontOfSize:fontSize weight:UIFontWeightSemibold];
             if ([shown sizeWithAttributes:@{NSFontAttributeName: font}].width <= usableWidth) {
                 fits = YES;
@@ -218,14 +218,14 @@ static void SPApplyHintText(UILabel *label, NSString *text, CGRect rect) {
         }
         NSString *primary = [[text componentsSeparatedByString:@"/"] firstObject];
         if (primary.length == 0 || [primary isEqualToString:shown]) {
-            font = [UIFont systemFontOfSize:4.5 weight:UIFontWeightSemibold];
+            font = [UIFont systemFontOfSize:4.0 weight:UIFontWeightSemibold];
             break;
         }
         shown = primary;
-        fontSize = MIN(7.5, MAX(5.0, rect.size.height * 0.16));
+        fontSize = MIN(6.0, MAX(4.0, rect.size.height * 0.12));
     }
     if (font == nil) {
-        font = [UIFont systemFontOfSize:4.5 weight:UIFontWeightSemibold];
+        font = [UIFont systemFontOfSize:4.0 weight:UIFontWeightSemibold];
     }
 
     CGFloat lineHeight = ceil(font.lineHeight);
