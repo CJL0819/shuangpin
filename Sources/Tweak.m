@@ -4,15 +4,10 @@
 // 双拼显示：在系统键盘每个字母键的字母下方，显示当前双拼方案里这个键对应的
 // 声母/韵母，方便确认键位。
 //
-// iOS 17 上的键盘结构（用运行时探查确认过）：
-//   UIKeyboardImpl         键盘容器
-//   UIKBKeyplaneView       keyplane 视图，自己实现了 layoutSubviews
-//   UIKBViewBackedKeyView  真正画出来的字母键，父类 UIKBKeyView
-// 键上的字母是渲染出来的，不是 UILabel，所以字母从键数据 UIKBTree 取。
-//
-// 提示标签不放进键视图（会被键帽的渲染层盖住），也不做整屏覆盖层（坐标系容易
-// 错，还会把缓存的键面画到屏幕角上）。做法是：把提示当按键的兄弟视图放进键所
-// 在的那个平面视图里，位置直接用键自己的 frame，天然跟着键走。
+// 做法：不等键视图，而是直接读 keyplane 的键数据。UIKBKeyplaneView 的
+// keyplane 是一个 UIKBTree，里面的 keysOrderedByPosition 给出当前平面上每个键
+// 的名字（Q、W…或 Shift-Key 这类）和位置。按这些位置在键盘平面视图上铺一层
+// 不接收触摸的容器，把提示放在对应键的下方——坐标系就是键自己的坐标系。
 #import <UIKit/UIKit.h>
 #import <notify.h>
 #import <objc/runtime.h>
@@ -98,18 +93,31 @@ static void SPDiagLine(NSString *format, ...) {
 #define SP_DIAG(...) do {} while (0)
 #endif
 
-#pragma mark - 键数据
+#pragma mark - 取私有方法
 
-static const char SPHintLabelKey;
-static NSHashTable *SPKeyViews;  // 弱引用，设置变了据此重画
+static id SPCallObject(id object, NSString *selectorName) {
+    SEL selector = NSSelectorFromString(selectorName);
+    if (object == nil || ![object respondsToSelector:selector]) {
+        return nil;
+    }
+    IMP imp = [object methodForSelector:selector];
+    id (*call)(id, SEL) = (id (*)(id, SEL))imp;
+    return call(object, selector);
+}
 
-static Class SPKeyViewClass(void) {
-    static Class keyView;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        keyView = objc_getClass("UIKBKeyView");
-    });
-    return keyView;
+static CGRect SPCallRect(id object, NSString *selectorName) {
+    SEL selector = NSSelectorFromString(selectorName);
+    if (object == nil || ![object respondsToSelector:selector]) {
+        return CGRectZero;
+    }
+    IMP imp = [object methodForSelector:selector];
+    CGRect (*call)(id, SEL) = (CGRect (*)(id, SEL))imp;
+    return call(object, selector);
+}
+
+static NSString *SPStringForSelector(id object, NSString *selectorName) {
+    id value = SPCallObject(object, selectorName);
+    return [value isKindOfClass:[NSString class]] ? (NSString *)value : nil;
 }
 
 static NSString *SPLetterFromString(NSString *string) {
@@ -126,27 +134,10 @@ static NSString *SPLetterFromString(NSString *string) {
     return nil;
 }
 
-static NSString *SPStringForSelector(id object, NSString *selectorName) {
-    SEL selector = NSSelectorFromString(selectorName);
-    if (object == nil || ![object respondsToSelector:selector]) {
-        return nil;
-    }
-    IMP imp = [object methodForSelector:selector];
-    NSString *(*call)(id, SEL) = (NSString *(*)(id, SEL))imp;
-    id value = call(object, selector);
-    return [value isKindOfClass:[NSString class]] ? (NSString *)value : nil;
-}
-
-static NSString *SPLetterFromName(NSString *string) {
-    if (![string isKindOfClass:[NSString class]] || string.length == 0) {
-        return nil;
-    }
-    NSString *letter = SPLetterFromString(string);
-    if (letter != nil) {
-        return letter;
-    }
-    for (NSString *piece in [string componentsSeparatedByString:@"-"]) {
-        letter = SPLetterFromString(piece);
+// 键名一般是单个字母；Shift-Key 这类取不到字母就跳过。
+static NSString *SPLetterOfKeyTree(id key) {
+    for (NSString *property in @[@"name", @"unhashedName", @"displayString", @"representedString"]) {
+        NSString *letter = SPLetterFromString(SPStringForSelector(key, property));
         if (letter != nil) {
             return letter;
         }
@@ -154,52 +145,56 @@ static NSString *SPLetterFromName(NSString *string) {
     return nil;
 }
 
-static NSString *SPLetterInSubviews(UIView *view) {
-    for (UIView *subview in view.subviews) {
-        if ([subview isKindOfClass:[UILabel class]]) {
-            NSString *letter = SPLetterFromString(((UILabel *)subview).text);
-            if (letter != nil) {
-                return letter;
-            }
-        }
-        NSString *letter = SPLetterInSubviews(subview);
-        if (letter != nil) {
-            return letter;
-        }
-    }
-    return nil;
-}
+#pragma mark - 在 keyplane 上画提示
 
-static NSString *SPLetterOfTree(id tree) {
-    if (![tree isKindOfClass:[NSObject class]]) {
-        return nil;
-    }
-    for (NSString *property in @[@"unhashedName", @"name", @"displayString", @"representedString", @"fullRepresentedString"]) {
-        NSString *letter = SPLetterFromName(SPStringForSelector(tree, property));
-        if (letter != nil) {
-            return letter;
-        }
-    }
-    return nil;
-}
-
-static id SPKeyTreeOfKeyView(UIView *keyView) {
-    if (![keyView respondsToSelector:@selector(key)]) {
-        return nil;
-    }
-    SEL keySelector = @selector(key);
-    IMP imp = [keyView methodForSelector:keySelector];
-    id (*call)(id, SEL) = (id (*)(id, SEL))imp;
-    return call(keyView, keySelector);
-}
-
-#pragma mark - 提示标签
+static const char SPOverlayKey;
+static const char SPLabelPoolKey;
+static NSHashTable *SPPlaneViews;  // 弱引用，设置变了据此重画
 
 static UIColor *SPHintColor(void) {
     if (@available(iOS 13.0, *)) {
         return [UIColor secondaryLabelColor];
     }
     return [UIColor grayColor];
+}
+
+static UIView *SPOverlayForPlane(UIView *plane) {
+    UIView *overlay = objc_getAssociatedObject(plane, &SPOverlayKey);
+    if (overlay == nil) {
+        overlay = [[UIView alloc] initWithFrame:plane.bounds];
+        overlay.userInteractionEnabled = NO;
+        overlay.backgroundColor = [UIColor clearColor];
+        overlay.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [plane addSubview:overlay];
+        objc_setAssociatedObject(plane, &SPOverlayKey, overlay, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(plane, &SPLabelPoolKey, [NSMutableArray array], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (SPPlaneViews == nil) {
+            SPPlaneViews = [NSHashTable weakObjectsHashTable];
+        }
+        [SPPlaneViews addObject:plane];
+    }
+    if (!CGRectEqualToRect(overlay.frame, plane.bounds)) {
+        overlay.frame = plane.bounds;
+    }
+    if (plane.subviews.lastObject != overlay) {
+        [plane bringSubviewToFront:overlay];
+    }
+    return overlay;
+}
+
+static UILabel *SPPooledLabel(UIView *overlay, NSMutableArray *pool, NSUInteger index) {
+    if (index < pool.count) {
+        return pool[index];
+    }
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero];
+    label.userInteractionEnabled = NO;
+    label.backgroundColor = [UIColor clearColor];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.lineBreakMode = NSLineBreakByClipping;
+    label.textColor = SPHintColor();
+    [overlay addSubview:label];
+    [pool addObject:label];
+    return label;
 }
 
 // 键太窄时把字号一路缩到 4pt；还放不下就只留主韵母。
@@ -233,6 +228,7 @@ static void SPApplyHintText(UILabel *label, NSString *text, CGRect rect) {
         font = [UIFont systemFontOfSize:4.5 weight:UIFontWeightSemibold];
     }
 
+    CGFloat lineHeight = ceil(font.lineHeight);
     label.hidden = NO;
     if (![label.text isEqualToString:shown]) {
         label.text = shown;
@@ -240,136 +236,122 @@ static void SPApplyHintText(UILabel *label, NSString *text, CGRect rect) {
     if (label.font.pointSize != font.pointSize) {
         label.font = font;
     }
-    CGFloat lineHeight = ceil(font.lineHeight);
-    label.frame = CGRectMake(CGRectGetMinX(rect), CGRectGetMaxY(rect) - lineHeight - 0.5, rect.size.width, lineHeight);
+    label.frame = CGRectMake(CGRectGetMinX(rect), CGRectGetMaxY(rect) - lineHeight - 0.5,
+                             rect.size.width, lineHeight);
 }
 
-static void SPRefreshKeyView(UIView *keyView, id knownTree) {
-    Class keyViewClass = SPKeyViewClass();
-    if (keyViewClass == Nil || ![keyView isKindOfClass:keyViewClass]) {
-        return;
-    }
-    UIView *plane = keyView.superview;
-    if (plane == nil || [plane isKindOfClass:keyViewClass]) {
-        return;  // 还没挂上去，或者是被外层键包着的内层键。
-    }
+// 从 keyplane 的键数据里取每个字母键的名字和位置，按位置画提示。
+static void SPRefreshPlaneView(UIView *plane) {
     SPEnsureSettings();
 
-    UILabel *label = objc_getAssociatedObject(keyView, &SPHintLabelKey);
-    if (label != nil && label.superview != plane) {
-        [label removeFromSuperview];
-        label = nil;
+    id keyplane = SPCallObject(plane, @"keyplane");
+    NSArray *keys = nil;
+    if (keyplane != nil) {
+        keys = SPCallObject(keyplane, @"keysOrderedByPosition");
     }
+    UIView *overlay = nil;
+    NSMutableArray *pool = nil;
+    NSUInteger used = 0;
 
-    id tree = knownTree != nil ? knownTree : SPKeyTreeOfKeyView(keyView);
-    NSString *letter = SPLetterOfTree(tree);
-    if (letter == nil) {
-        letter = SPLetterInSubviews(keyView);
-    }
-    NSString *text = (SPEnabled && letter.length > 0) ? SPHintForLetter(SPScheme, letter) : nil;
-    CGRect rect = [keyView convertRect:keyView.bounds toView:plane];
-    if (text.length == 0 || rect.size.width < 12.0 || rect.size.height < 18.0 || keyView.window == nil) {
-        label.hidden = YES;
-        return;
-    }
-
-    if (label == nil) {
-        label = [[UILabel alloc] initWithFrame:CGRectZero];
-        label.userInteractionEnabled = NO;
-        label.backgroundColor = [UIColor clearColor];
-        label.textAlignment = NSTextAlignmentCenter;
-        label.lineBreakMode = NSLineBreakByClipping;
-        label.textColor = SPHintColor();
-        [plane addSubview:label];
-        objc_setAssociatedObject(keyView, &SPHintLabelKey, label, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if (SPKeyViews == nil) {
-            SPKeyViews = [NSHashTable weakObjectsHashTable];
+    if (SPEnabled && [keys isKindOfClass:[NSArray class]]) {
+        overlay = SPOverlayForPlane(plane);
+        overlay.hidden = NO;
+        pool = objc_getAssociatedObject(plane, &SPLabelPoolKey);
+        for (id key in keys) {
+            NSString *letter = SPLetterOfKeyTree(key);
+            if (letter.length == 0) {
+                continue;
+            }
+            NSString *text = SPHintForLetter(SPScheme, letter);
+            CGRect rect = SPCallRect(key, @"frame");
+            if (text.length == 0 || rect.size.width < 12.0 || rect.size.height < 18.0) {
+                continue;
+            }
+            UILabel *label = SPPooledLabel(overlay, pool, used++);
+            SPApplyHintText(label, text, rect);
         }
-        [SPKeyViews addObject:keyView];
+        for (NSUInteger index = used; index < pool.count; index++) {
+            UILabel *label = pool[index];
+            label.hidden = YES;
+        }
 
         static BOOL noted = NO;
-        if (!noted) {
+        if (used > 0 && !noted) {
             noted = YES;
-            os_log(TweakLog(), "ApelinHint %{public}s first hint %{public}s in %{public}s",
-                   APELIN_BUILD_ID, letter.UTF8String, getprogname());
-            SP_DIAG(@"第一个提示：键 %s，键类 %s，平面类 %s，键框 %@",
-                    letter.UTF8String, class_getName(object_getClass(keyView)),
-                    class_getName(object_getClass(plane)), NSStringFromCGRect(rect));
+            SP_DIAG(@"画出提示 %lu 个 in %s（平面 %@，键数据 %lu 个）", (unsigned long)used, getprogname(),
+                    NSStringFromCGRect(plane.frame), (unsigned long)keys.count);
+            os_log(TweakLog(), "ApelinHint %{public}s %lu hints in %{public}s",
+                   APELIN_BUILD_ID, (unsigned long)used, getprogname());
         }
-    }
-    SPApplyHintText(label, text, rect);
-    if (plane.subviews.lastObject != label) {
-        [plane bringSubviewToFront:label];
     }
 }
 
-static void SPRefreshKeySubtree(UIView *view) {
-    if (view == nil) {
-        return;
-    }
-    Class keyViewClass = SPKeyViewClass();
-    if (keyViewClass != Nil && [view isKindOfClass:keyViewClass]) {
-        SPRefreshKeyView(view, nil);
-        return;
-    }
-    for (UIView *subview in [view.subviews copy]) {
-        SPRefreshKeySubtree(subview);
+static void SPHideAllHints(void) {
+    for (UIView *plane in SPPlaneViews.allObjects) {
+        UIView *overlay = objc_getAssociatedObject(plane, &SPOverlayKey);
+        overlay.hidden = YES;
     }
 }
 
 static void SPRefreshEverything(void) {
-    for (UIView *keyView in SPKeyViews.allObjects) {
-        SPRefreshKeyView(keyView, nil);
+    for (UIView *plane in SPPlaneViews.allObjects) {
+        UIView *overlay = objc_getAssociatedObject(plane, &SPOverlayKey);
+        overlay.hidden = NO;
+        SPRefreshPlaneView(plane);
     }
 }
 
-static void SPHideEverything(void) {
-    for (UIView *keyView in SPKeyViews.allObjects) {
-        UILabel *label = objc_getAssociatedObject(keyView, &SPHintLabelKey);
-        label.hidden = YES;
-    }
+#pragma mark - 钩子
+
+static void (*SPOrigPlaneLayoutSubviews)(id, SEL);
+static void SPPlaneLayoutSubviews(id self, SEL _cmd) {
+    SPOrigPlaneLayoutSubviews(self, _cmd);
+    SPRefreshPlaneView(self);
 }
 
-// 键盘不在 UIKeyboardImpl 下面，那就整扇窗口找一遍键视图。
-static void SPRefreshAllWindows(void) {
-    Class appClass = objc_getClass("UIApplication");
-    if (appClass == Nil || ![appClass respondsToSelector:@selector(sharedApplication)]) {
+static void (*SPOrigPlaneDidMoveToWindow)(id, SEL);
+static void SPPlaneDidMoveToWindow(id self, SEL _cmd) {
+    SPOrigPlaneDidMoveToWindow(self, _cmd);
+    SPRefreshPlaneView(self);
+}
+
+static void (*SPOrigImplLayoutSubviews)(id, SEL);
+static void SPImplLayoutSubviews(id self, SEL _cmd) {
+    SPOrigImplLayoutSubviews(self, _cmd);
+    // 键盘容器布局后，把它下面所有 keyplane 重新画一遍。
+    Class planeClass = objc_getClass("UIKBKeyplaneView");
+    if (planeClass == Nil) {
         return;
     }
-    id (*shared)(id, SEL) = (id (*)(id, SEL))[appClass methodForSelector:@selector(sharedApplication)];
-    id app = shared(appClass, @selector(sharedApplication));
-    if (app == nil || ![app respondsToSelector:@selector(windows)]) {
-        return;
-    }
-    NSArray *(*windowsOf)(id, SEL) = (NSArray *(*)(id, SEL))[app methodForSelector:@selector(windows)];
-    NSArray *windows = windowsOf(app, @selector(windows));
-    for (UIWindow *window in [windows copy]) {
-        SPRefreshKeySubtree(window);
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:self];
+    while (stack.count > 0) {
+        UIView *view = stack.lastObject;
+        [stack removeLastObject];
+        if ([view isKindOfClass:planeClass]) {
+            SPRefreshPlaneView(view);
+            continue;
+        }
+        [stack addObjectsFromArray:view.subviews];
     }
 }
 
-static void SPRefreshAllWindowsSoon(void) {
+static void SPInstallHook(Class cls, SEL selector, IMP replacement, IMP *original) {
+    if (cls == Nil || !class_respondsToSelector(cls, selector)) {
+        return;
+    }
+    MSHookMessageEx(cls, selector, replacement, original);
+}
+
+#pragma mark - 键盘通知
+
+static void SPRefreshAllPlanesSoon(void) {
     for (NSNumber *delay in @[@0.02, @0.1, @0.3]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            SPRefreshAllWindows();
+            SPRefreshEverything();
         });
     }
 }
 
-// 布局钩子来得频繁，合并成一次整窗重画。
-static void SPRequestFullRefresh(void) {
-    static BOOL pending = NO;
-    if (pending) {
-        return;
-    }
-    pending = YES;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.02 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        pending = NO;
-        SPRefreshAllWindows();
-    });
-}
-
-// 键盘出现/改变尺寸时补画，收起时立刻隐藏。
 static void SPInstallKeyboardObservers(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -380,84 +362,18 @@ static void SPInstallKeyboardObservers(void) {
                                                    UIKeyboardWillChangeFrameNotification];
         for (NSNotificationName name in showNames) {
             [center addObserverForName:name object:nil queue:queue usingBlock:^(NSNotification *__unused note) {
-                SPRefreshAllWindows();
-                SPRefreshAllWindowsSoon();
+                SPRefreshEverything();
+                SPRefreshAllPlanesSoon();
             }];
         }
         NSArray<NSNotificationName> *hideNames = @[UIKeyboardWillHideNotification,
                                                   UIKeyboardDidHideNotification];
         for (NSNotificationName name in hideNames) {
             [center addObserverForName:name object:nil queue:queue usingBlock:^(NSNotification *__unused note) {
-                SPHideEverything();
+                SPHideAllHints();
             }];
         }
     });
-}
-
-#pragma mark - 钩子
-
-// 每个 (类, 方法) 各用一份 original，避免互相覆盖。
-
-static void (*SPOrigImplLayoutSubviews)(id, SEL);
-static void SPImplLayoutSubviews(id self, SEL _cmd) {
-    SPOrigImplLayoutSubviews(self, _cmd);
-    SPRefreshKeySubtree(self);
-    SPRequestFullRefresh();
-}
-
-static void (*SPOrigPlaneLayoutSubviews)(id, SEL);
-static void SPPlaneLayoutSubviews(id self, SEL _cmd) {
-    SPOrigPlaneLayoutSubviews(self, _cmd);
-    for (UIView *subview in [self subviews]) {
-        SPRefreshKeyView(subview, nil);
-    }
-    SPRequestFullRefresh();
-}
-
-static void (*SPOrigPlaneDidMoveToWindow)(id, SEL);
-static void SPPlaneDidMoveToWindow(id self, SEL _cmd) {
-    SPOrigPlaneDidMoveToWindow(self, _cmd);
-    for (UIView *subview in [self subviews]) {
-        SPRefreshKeyView(subview, nil);
-    }
-    SPRequestFullRefresh();
-}
-
-static void (*SPOrigKeyViewSetFrame)(id, SEL, CGRect);
-static void SPKeyViewSetFrame(id self, SEL _cmd, CGRect frame) {
-    SPOrigKeyViewSetFrame(self, _cmd, frame);
-    SPRefreshKeyView(self, nil);
-}
-
-static void (*SPOrigKeyViewDidMoveToSuperview)(id, SEL);
-static void SPKeyViewDidMoveToSuperview(id self, SEL _cmd) {
-    SPOrigKeyViewDidMoveToSuperview(self, _cmd);
-    SPRefreshKeyView(self, nil);
-}
-
-static void (*SPOrigKeyViewUpdate)(id, SEL, id, id);
-static void SPKeyViewUpdate(id self, SEL _cmd, id keyplane, id key) {
-    SPOrigKeyViewUpdate(self, _cmd, keyplane, key);
-    SPRefreshKeyView(self, key);
-}
-
-static void (*SPOrigBackedKeyViewUpdate)(id, SEL, id, id);
-static void SPBackedKeyViewUpdate(id self, SEL _cmd, id keyplane, id key) {
-    SPOrigBackedKeyViewUpdate(self, _cmd, keyplane, key);
-    SPRefreshKeyView(self, key);
-}
-
-static void (*SPOrigContainerKeyViewUpdate)(id, SEL, id, id);
-static void SPContainerKeyViewUpdate(id self, SEL _cmd, id keyplane, id key) {
-    SPOrigContainerKeyViewUpdate(self, _cmd, keyplane, key);
-    SPRefreshKeyView(self, key);
-}
-
-static void SPInstallHook(Class cls, SEL selector, IMP replacement, IMP *original) {
-    if (cls == Nil || !class_respondsToSelector(cls, selector)) {
-        return;
-    }
-    MSHookMessageEx(cls, selector, replacement, original);
 }
 
 __attribute__((constructor)) static void TweakInitialize(void) {
@@ -468,17 +384,12 @@ __attribute__((constructor)) static void TweakInitialize(void) {
     if (keyView == Nil) {
         return;  // 不是画键盘的进程。
     }
-    Class keyboardImpl = objc_getClass("UIKeyboardImpl");
     Class keyplane = objc_getClass("UIKBKeyplaneView");
+    Class keyboardImpl = objc_getClass("UIKeyboardImpl");
 
-    SPInstallHook(keyboardImpl, @selector(layoutSubviews), (IMP)SPImplLayoutSubviews, (IMP *)&SPOrigImplLayoutSubviews);
     SPInstallHook(keyplane, @selector(layoutSubviews), (IMP)SPPlaneLayoutSubviews, (IMP *)&SPOrigPlaneLayoutSubviews);
     SPInstallHook(keyplane, @selector(didMoveToWindow), (IMP)SPPlaneDidMoveToWindow, (IMP *)&SPOrigPlaneDidMoveToWindow);
-    SPInstallHook(keyView, @selector(setFrame:), (IMP)SPKeyViewSetFrame, (IMP *)&SPOrigKeyViewSetFrame);
-    SPInstallHook(keyView, @selector(didMoveToSuperview), (IMP)SPKeyViewDidMoveToSuperview, (IMP *)&SPOrigKeyViewDidMoveToSuperview);
-    SPInstallHook(keyView, @selector(updateForKeyplane:key:), (IMP)SPKeyViewUpdate, (IMP *)&SPOrigKeyViewUpdate);
-    SPInstallHook(objc_getClass("UIKBViewBackedKeyView"), @selector(updateForKeyplane:key:), (IMP)SPBackedKeyViewUpdate, (IMP *)&SPOrigBackedKeyViewUpdate);
-    SPInstallHook(objc_getClass("UIKBContainerKeyView"), @selector(updateForKeyplane:key:), (IMP)SPContainerKeyViewUpdate, (IMP *)&SPOrigContainerKeyViewUpdate);
+    SPInstallHook(keyboardImpl, @selector(layoutSubviews), (IMP)SPImplLayoutSubviews, (IMP *)&SPOrigImplLayoutSubviews);
 
     SPInstallKeyboardObservers();
 
