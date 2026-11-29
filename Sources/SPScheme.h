@@ -19,7 +19,7 @@ NSArray<NSString *> *SPSchemeIdentifiers(void);
 /// 设置页里显示的名字，顺序同 SPSchemeIdentifiers()。
 NSArray<NSString *> *SPSchemeNames(void);
 
-/// 由标识取出方案；不认识的一律当作小鹤。
+/// 由标识取出方案；不认识的一律当作自然码。
 SPSchemeID SPSchemeIDForIdentifier(NSString *identifier);
 
 /// 某个字母键（"A".."Z"）在该方案下的提示，例如 "iang/uang"；不是字母键返回 nil。

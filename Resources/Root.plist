@@ -24,9 +24,9 @@
 			<key>default</key>
 			<true/>
 			<key>defaults</key>
-			<string>local.apelin.project</string>
+			<string>com.owngoal.shuangpin</string>
 			<key>PostNotification</key>
-			<string>local.apelin.project/changed</string>
+			<string>com.owngoal.shuangpin/changed</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -36,11 +36,11 @@
 			<key>key</key>
 			<string>scheme</string>
 			<key>default</key>
-			<string>xiaohe</string>
+			<string>ziranma</string>
 			<key>defaults</key>
-			<string>local.apelin.project</string>
+			<string>com.owngoal.shuangpin</string>
 			<key>PostNotification</key>
-			<string>local.apelin.project/changed</string>
+			<string>com.owngoal.shuangpin/changed</string>
 			<key>detail</key>
 			<string>PSListItemsController</string>
 			<key>validValues</key>

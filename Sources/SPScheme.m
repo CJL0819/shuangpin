@@ -47,7 +47,7 @@ static NSString *const *SPHintsForScheme(SPSchemeID scheme) {
         case SPSchemeIDZiranma:   return kSPHintsZiranma;
         case SPSchemeIDABC:       return kSPHintsABC;
         case SPSchemeIDPyjj:      return kSPHintsPyjj;
-        default:                  return kSPHintsXiaohe;
+        default:                  return kSPHintsZiranma;
     }
 }
 
@@ -66,11 +66,11 @@ NSArray<NSString *> *SPSchemeNames(void) {
 
 SPSchemeID SPSchemeIDForIdentifier(NSString *identifier) {
     if (![identifier isKindOfClass:[NSString class]] || identifier.length == 0) {
-        return SPSchemeIDXiaohe;
+        return SPSchemeIDZiranma;
     }
     NSUInteger index = [SPSchemeIdentifiers() indexOfObject:identifier];
     if (index == NSNotFound || index >= (NSUInteger)SPSchemeIDCount) {
-        return SPSchemeIDXiaohe;
+        return SPSchemeIDZiranma;
     }
     return (SPSchemeID)index;
 }
@@ -87,7 +87,7 @@ NSString *SPHintForLetter(SPSchemeID scheme, NSString *letter) {
         return nil;
     }
     if (scheme < 0 || scheme >= SPSchemeIDCount) {
-        scheme = SPSchemeIDXiaohe;
+        scheme = SPSchemeIDZiranma;
     }
     return SPHintsForScheme(scheme)[character - 'A'];
 }
