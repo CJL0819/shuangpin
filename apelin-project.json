@@ -80,7 +80,10 @@
         "Sources"
       ],
       "resources": [
-        "Resources/Root.plist"
+        "Resources/Root.plist",
+        "Resources/icon.png",
+        "Resources/icon@2x.png",
+        "Resources/icon@3x.png"
       ],
       "infoPlist": "Resources/Info.plist",
       "objcARC": true,

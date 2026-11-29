@@ -236,8 +236,69 @@ static void SPApplyHintText(UILabel *label, NSString *text, CGRect rect) {
     if (label.font.pointSize != font.pointSize) {
         label.font = font;
     }
-    label.frame = CGRectMake(CGRectGetMinX(rect), CGRectGetMaxY(rect) - lineHeight - 0.5,
+    // 往上挪一点，别贴着键帽底边。
+    CGFloat bottomInset = MAX(2.0, rect.size.height * 0.06);
+    label.frame = CGRectMake(CGRectGetMinX(rect), CGRectGetMaxY(rect) - lineHeight - bottomInset,
                              rect.size.width, lineHeight);
+}
+
+// 当前输入法的语言标识，例如 "zh_Hans-Pinyin"、"en_US"。取不到就返回 nil。
+static NSString *SPInputModeLanguage(void) {
+    Class appClass = objc_getClass("UIApplication");
+    if (appClass == Nil) {
+        return nil;
+    }
+    id (*shared)(id, SEL) = (id (*)(id, SEL))[appClass methodForSelector:@selector(sharedApplication)];
+    id app = shared(appClass, @selector(sharedApplication));
+    if (app == nil || ![app respondsToSelector:@selector(textInputMode)]) {
+        return nil;
+    }
+    id (*modeOf)(id, SEL) = (id (*)(id, SEL))[app methodForSelector:@selector(textInputMode)];
+    id mode = modeOf(app, @selector(textInputMode));
+    if (mode == nil || ![mode respondsToSelector:@selector(primaryLanguage)]) {
+        return nil;
+    }
+    id (*languageOf)(id, SEL) = (id (*)(id, SEL))[mode methodForSelector:@selector(primaryLanguage)];
+    id language = languageOf(mode, @selector(primaryLanguage));
+    return [language isKindOfClass:[NSString class]] ? (NSString *)language : nil;
+}
+
+// 只在中文键盘上显示：中文键盘的空格键显示「空格」，英文键盘是 space。
+static BOOL SPStringHasCJK(NSString *string) {
+    for (NSUInteger index = 0; index < string.length; index++) {
+        unichar character = [string characterAtIndex:index];
+        if (character >= 0x4E00 && character <= 0x9FFF) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL SPKeysAreChinese(NSArray *keys) {
+    for (id key in keys) {
+        NSString *name = SPStringForSelector(key, @"name");
+        if (![name isKindOfClass:[NSString class]] || ![name hasPrefix:@"Space"]) {
+            continue;
+        }
+        NSString *display = SPStringForSelector(key, @"displayString");
+        if (display.length == 0) {
+            display = SPStringForSelector(key, @"representedString");
+        }
+        return SPStringHasCJK(display);
+    }
+    return NO;
+}
+
+// 只看键盘数据判断要不要显示；键数据里找不到空格键时退回输入法语言。
+static BOOL SPShouldShowHints(NSArray *keys) {
+    if (!SPEnabled) {
+        return NO;
+    }
+    if ([keys isKindOfClass:[NSArray class]] && keys.count > 0) {
+        return SPKeysAreChinese(keys);
+    }
+    NSString *language = SPInputModeLanguage();
+    return language.length == 0 || [language hasPrefix:@"zh"];
 }
 
 // 从 keyplane 的键数据里取每个字母键的名字和位置，按位置画提示。
@@ -253,7 +314,7 @@ static void SPRefreshPlaneView(UIView *plane) {
     NSMutableArray *pool = nil;
     NSUInteger used = 0;
 
-    if (SPEnabled && [keys isKindOfClass:[NSArray class]]) {
+    if (SPShouldShowHints(keys)) {
         overlay = SPOverlayForPlane(plane);
         overlay.hidden = NO;
         pool = objc_getAssociatedObject(plane, &SPLabelPoolKey);
@@ -275,14 +336,24 @@ static void SPRefreshPlaneView(UIView *plane) {
             label.hidden = YES;
         }
 
-        static BOOL noted = NO;
-        if (used > 0 && !noted) {
-            noted = YES;
-            SP_DIAG(@"画出提示 %lu 个 in %s（平面 %@，键数据 %lu 个）", (unsigned long)used, getprogname(),
-                    NSStringFromCGRect(plane.frame), (unsigned long)keys.count);
-            os_log(TweakLog(), "ApelinHint %{public}s %lu hints in %{public}s",
-                   APELIN_BUILD_ID, (unsigned long)used, getprogname());
+        static NSInteger lastUsed = -1;
+        if ((NSInteger)used != lastUsed) {
+            lastUsed = (NSInteger)used;
+            SP_DIAG(@"提示 %lu 个 in %s（中文键盘 %d，输入法 %@，平面 %@）", (unsigned long)used, getprogname(),
+                    SPKeysAreChinese(keys), SPInputModeLanguage() ?: @"?",
+                    NSStringFromCGRect(plane.frame));
         }
+        if (used > 0) {
+            static BOOL logged = NO;
+            if (!logged) {
+                logged = YES;
+                os_log(TweakLog(), "ApelinHint %{public}s %lu hints in %{public}s",
+                       APELIN_BUILD_ID, (unsigned long)used, getprogname());
+            }
+        }
+    } else {
+        UIView *existing = objc_getAssociatedObject(plane, &SPOverlayKey);
+        existing.hidden = YES;
     }
 }
 

@@ -11,6 +11,8 @@
 		<string>PSLinkCell</string>
 		<key>detail</key>
 		<string>ShuangpinHintsPrefsRootListController</string>
+		<key>icon</key>
+		<string>icon.png</string>
 		<key>isController</key>
 		<true/>
 		<key>label</key>
