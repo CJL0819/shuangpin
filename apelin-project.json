@@ -163,10 +163,11 @@
   "package": {
     "id": "com.owngoal.shuangpin",
     "name": "双拼显示",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "description": "在系统键盘每个字母键下方显示双拼声母/韵母提示，支持小鹤、微软、自然码、智能ABC、拼音加加五种方案。",
     "icon": "https://owngoal-dev.github.io/Apelin/icons/wiki.qaq.apelin.dev.tweak.png",
-    "author": "Apelin User",
+    "author": "哥哥",
+    "maintainer": "哥哥 <defineConfig@gmail.com>",
     "section": "Tweaks",
     "depends": [
       "mobilesubstrate",
