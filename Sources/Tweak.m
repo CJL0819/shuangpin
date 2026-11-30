@@ -40,6 +40,9 @@ static CFStringRef SPDomain(void) {
 }
 
 static void SPReloadSettings(void) {
+    // 设置可能是别的进程刚改的，先让 cfprefsd 重新读一遍。
+    CFPreferencesAppSynchronize(SPDomain());
+
     Boolean valid = false;
     Boolean enabled = CFPreferencesGetAppBooleanValue(CFSTR("enabled"), SPDomain(), &valid);
     SPEnabled = valid ? (enabled ? YES : NO) : YES;
@@ -339,8 +342,8 @@ static void SPRefreshPlaneView(UIView *plane) {
         static NSInteger lastUsed = -1;
         if ((NSInteger)used != lastUsed) {
             lastUsed = (NSInteger)used;
-            SP_DIAG(@"提示 %lu 个 in %s（中文键盘 %d，输入法 %@，平面 %@）", (unsigned long)used, getprogname(),
-                    SPKeysAreChinese(keys), SPInputModeLanguage() ?: @"?",
+            SP_DIAG(@"提示 %lu 个 in %s（方案 %@，中文键盘 %d，输入法 %@，平面 %@）", (unsigned long)used, getprogname(),
+                    SPSchemeIdentifiers()[SPScheme], SPKeysAreChinese(keys), SPInputModeLanguage() ?: @"?",
                     NSStringFromCGRect(plane.frame));
         }
         if (used > 0) {
@@ -433,6 +436,8 @@ static void SPInstallKeyboardObservers(void) {
                                                    UIKeyboardWillChangeFrameNotification];
         for (NSNotificationName name in showNames) {
             [center addObserverForName:name object:nil queue:queue usingBlock:^(NSNotification *__unused note) {
+                // 每次键盘出现都重新读一遍设置：在设置里换了方案，键盘立刻按新方案画。
+                SPReloadSettings();
                 SPRefreshEverything();
                 SPRefreshAllPlanesSoon();
             }];

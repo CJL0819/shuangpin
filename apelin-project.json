@@ -163,7 +163,7 @@
   "package": {
     "id": "com.owngoal.shuangpin",
     "name": "双拼显示",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "description": "在系统键盘每个字母键下方显示双拼声母/韵母提示，支持小鹤、微软、自然码、智能ABC、拼音加加五种方案。",
     "icon": "https://raw.githubusercontent.com/CJL0819/shuangpin/main/icon-256.png",
     "author": "404",
